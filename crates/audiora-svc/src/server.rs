@@ -73,7 +73,12 @@ fn accept_loop(
                 });
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(50)),
-            Err(e) => return Err(e),
+            // A client that gives up between connecting and being accepted (reset, aborted) must
+            // never close the door for everyone after it: the app would stay offline for good.
+            Err(e) => {
+                eprintln!("control API port {port}: accept failed ({e}), still listening");
+                std::thread::sleep(Duration::from_millis(100));
+            }
         }
     }
     Ok(())

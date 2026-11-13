@@ -289,6 +289,8 @@ class EngineClient {
       }
     } catch (e) {
       this.lastError = String(e);
+      // a half-finished start leaves nothing working: drop the connection so it starts over
+      this.#ws?.close();
     }
   }
 

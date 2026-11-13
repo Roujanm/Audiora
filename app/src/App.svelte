@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { APP_CHANNEL_KEYS, appColor, appLabel, CHANNELS, channelMeta } from './lib/channels.ts';
   import { activity } from './lib/activity.svelte.ts';
   import { dnd } from './lib/dnd.svelte.ts';
@@ -56,8 +57,12 @@
   $effect(() => {
     const b = engine.bypassNew;
     if (!b) return;
-    const name = appLabel(b.name);
-    toasts.push(`${name} plays straight to ${shortName(b.device)}, so its fader cannot turn it down. In ${name}'s audio settings set the output device to Default.`, 'error', 14_000);
+    // untracked: pushing reads the toast list, which must not re-run this effect
+    untrack(() => {
+      engine.bypassNew = null;
+      const name = appLabel(b.name);
+      toasts.push(`${name} plays straight to ${shortName(b.device)}, so its fader cannot turn it down. In ${name}'s audio settings set the output device to Default.`, 'error', 14_000);
+    });
   });
 
   $effect(() => {
