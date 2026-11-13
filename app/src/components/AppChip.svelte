@@ -20,6 +20,11 @@
   const level = $derived(Math.min(1, Math.sqrt(app.peak) * 1.15));
   const waiting = $derived(app.route !== null && !idle && app.playingIn !== app.route);
   const dragging = $derived(dnd.drag?.name === app.name);
+  const bypassTip = $derived(
+    app.bypass
+      ? `${label} picked ${app.bypass} in its own settings, so it plays there directly and this channel cannot turn it down. In ${label}'s audio settings set the output (speaker) device to Default.`
+      : '',
+  );
 
   async function assign(channel: ChannelKey | null) {
     try {
@@ -47,14 +52,15 @@
   class:compact
   class:idle
   class:dragging
+  class:bypass={!!app.bypass}
   style:--c={color}
   onpointerdown={(e) => dnd.begin(e, app.name, drop)}
   role="listitem"
-  title={idle ? `${label} is not running` : waiting ? `${label}: restart its audio so Windows moves it to the channel` : label}
+  title={idle ? `${label} is not running` : app.bypass ? bypassTip : waiting ? `${label}: restart its audio so Windows moves it to the channel` : label}
 >
   <span class="avatar" aria-hidden="true">{label.charAt(0)}</span>
   <span class="body">
-    <span class="name">{label}</span>
+    <span class="name">{#if app.bypass}<span class="warn" aria-label="Plays past Audiora"><Icon name="alert" size={11} /></span>{/if}{label}</span>
     <span class="meter" aria-hidden="true"><i style:width="{level * 100}%"></i></span>
   </span>
 
@@ -88,7 +94,7 @@
       {/snippet}
     </Popover>
   {/if}
-  {#if waiting}<i class="wait" aria-hidden="true"></i>{/if}
+  {#if waiting && !app.bypass}<i class="wait" aria-hidden="true"></i>{/if}
 </div>
 
 <style>
@@ -112,6 +118,18 @@
 
   .chip-app.dragging {
     opacity: 0.35;
+  }
+
+  .chip-app.bypass {
+    border-color: color-mix(in oklab, var(--warn) 65%, transparent);
+    background: color-mix(in oklab, var(--warn) 9%, var(--bg-2));
+  }
+
+  .warn {
+    display: inline-flex;
+    vertical-align: -1px;
+    margin-right: 4px;
+    color: var(--warn);
   }
 
   .chip-app.idle {

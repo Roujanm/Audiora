@@ -61,6 +61,8 @@ export interface AppGroup {
   route: ChannelKey | null;
   /** Channel whose device it is actually playing into. */
   playingIn: ChannelKey | null;
+  /** Output the program chose itself and keeps playing to, past its channel (else null). */
+  bypass: string | null;
   volume: number;
   muted: boolean;
 }
@@ -101,6 +103,10 @@ class EngineClient {
   devices = $state<DeviceEntry[]>([]);
   license = $state<LicenseStatus | null>(null);
   apps = $state<AppSessionEntry[]>([]);
+  /** Routed programs last seen playing past their channel (they chose an output themselves). */
+  bypassSeen = $state<Record<string, { at: number; device: string }>>({});
+  /** The latest program found doing that for the first time, for a one-off notice. */
+  bypassNew = $state<{ name: string; device: string } | null>(null);
 
   /** Channel layout (Game, Chat, Media, Aux, Mic) with the device behind each. */
   channels = $state<ChannelsInfo | null>(null);
@@ -157,6 +163,7 @@ class EngineClient {
           active: false,
           route: this.routes[key] ?? null,
           playingIn: null,
+          bypass: null,
           volume: a.volume,
           muted: a.muted,
         };
@@ -175,8 +182,14 @@ class EngineClient {
     // remembered routes of applications that are not running right now
     for (const [key, route] of Object.entries(this.routes)) {
       if (!byName.has(key)) {
-        byName.set(key, { name: key, sessions: [], peak: 0, active: false, route, playingIn: null, volume: 1, muted: false });
+        byName.set(key, { name: key, sessions: [], peak: 0, active: false, route, playingIn: null, bypass: null, volume: 1, muted: false });
       }
+    }
+    // seen playing past its channel in the last 20 s (a quiet moment does not clear the warning)
+    const now = performance.now();
+    for (const [key, g] of byName) {
+      const b = this.bypassSeen[key];
+      if (b && g.route && g.sessions.length > 0 && now - b.at < 20_000) g.bypass = b.device;
     }
     return [...byName.values()].sort((a, b) => Number(b.active) - Number(a.active) || a.name.localeCompare(b.name));
   });
@@ -519,6 +532,12 @@ class EngineClient {
   async refreshApps() {
     const now = performance.now();
     const incoming = (await this.call('apps')).apps as AppSessionEntry[];
+    for (const a of incoming) {
+      if (!a.bypass) continue;
+      const key = a.name.toLowerCase();
+      if (!this.bypassSeen[key]) this.bypassNew = { name: a.name, device: a.device_name };
+      this.bypassSeen = { ...this.bypassSeen, [key]: { at: now, device: a.device_name } };
+    }
     // keep a slider the user is dragging from jumping back to a stale value
     this.apps = incoming.map((a) => {
       const touched = this.#dirty.get(`app:${a.instance_id}`);

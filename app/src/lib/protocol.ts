@@ -148,6 +148,8 @@ export interface AppSessionEntry {
   route?: ChannelKey | null;
   /** Channel whose device the application is playing into right now. */
   playing_in?: ChannelKey | null;
+  /** Routed, yet sounding on another device it chose itself: the channel cannot reach it. */
+  bypass?: boolean;
 }
 
 export interface Reply {

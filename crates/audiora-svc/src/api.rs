@@ -346,7 +346,11 @@ impl Api {
             .map(|a| {
                 let route = self.channels.as_ref().and_then(|c| c.route_of(&a.name));
                 let playing_in = self.channels.as_ref().and_then(|c| c.channel_now(&a.name, &a.device_id));
+                // A routed program still sounding on a device of its own: it picked that output in
+                // its own settings, so Windows cannot move it and the channel fader cannot reach it.
+                let bypass = route.is_some() && playing_in.is_none() && a.active && a.peak > 0.001;
                 json!({
+                    "bypass": bypass,
                     "instance_id": a.instance_id, "device_id": a.device_id, "device_name": a.device_name,
                     "pid": a.pid, "name": a.name, "volume": a.volume, "muted": a.muted,
                     "peak": a.peak, "active": a.active, "system_sounds": a.system_sounds,

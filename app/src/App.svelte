@@ -21,7 +21,7 @@
   import Splash from './components/Splash.svelte';
   import UpdateBanner from './components/UpdateBanner.svelte';
   import { desktop } from './lib/desktop.svelte.ts';
-  import { toast } from './lib/toast.svelte.ts';
+  import { toast, toasts } from './lib/toast.svelte.ts';
 
   engine.start();
   void desktop.start();
@@ -51,6 +51,14 @@
   let splash = $state(true);
   const TABS: Tab[] = ['mixer', 'game', 'chat', 'media', 'aux', 'music', 'mic', 'system'];
   let tab = $state<Tab>(remembered('audiora.tab', TABS, 'mixer'));
+
+  // a routed program that chose its own output plays past Audiora: say so once, with the fix
+  $effect(() => {
+    const b = engine.bypassNew;
+    if (!b) return;
+    const name = appLabel(b.name);
+    toasts.push(`${name} plays straight to ${shortName(b.device)}, so its fader cannot turn it down. In ${name}'s audio settings set the output device to Default.`, 'error', 14_000);
+  });
 
   $effect(() => {
     document.documentElement.dataset.accent = accent;
