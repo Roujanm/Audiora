@@ -346,7 +346,7 @@ fn main() -> ExitCode {
         })
     };
 
-    // The Mic channel's mute is Windows' mute of the microphone. Discord, Chrome and every other
+    // The Mic channel's mute is Windows' mute of the microphone. HiNekst, Chrome and every other
     // program read the microphone directly, so a mute inside Audiora alone would not silence them.
     // Audiora only ever changes it when its own button changes (or starts muted): a microphone the
     // user muted in Windows stays muted.
@@ -396,7 +396,11 @@ fn main() -> ExitCode {
                 // nobody hears it here and everyone in the call does. Put the default back on the
                 // output Audiora plays to.
                 if let (Some(default), Some(master)) = (devs.iter().find(|d| d.flow == audiora_hal::Flow::Render && d.is_default), current.as_deref()) {
-                    if default.id != master && channels::feeds_microphone(&default.name, resolved.mic_out.as_deref(), &devs) {
+                    // and when you chose your speakers in Audiora, Windows' default follows them: after a
+                    // wireless headset drops out Windows moves the default elsewhere and leaves it
+                    // there, so every program not in a channel would play on the wrong device
+                    let chosen = cfg.master_out.as_deref() == Some(master) && devs.iter().any(|d| d.id == master);
+                    if default.id != master && (chosen || channels::feeds_microphone(&default.name, resolved.mic_out.as_deref(), &devs)) {
                         match audiora_hal::set_default_device(master) {
                             Ok(()) => println!("{} Windows made {} the default output; put it back on the speakers Audiora plays to", stamp(), default.name),
                             Err(e) => eprintln!("{} could not restore the default output: {e}", stamp()),

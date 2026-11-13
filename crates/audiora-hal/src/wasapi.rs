@@ -261,10 +261,15 @@ fn open_stream_inner(flow: Flow, id: Option<&str>, mode: Mode, loopback: bool, s
             }
         }
         if !achieved_low {
+            // A playback stream keeps RENDER_BUFFER_HNS queued instead of Windows' minimum (about
+            // 20 ms): when a game keeps every core busy for a moment the engine's thread can start
+            // late, and with 20 ms in hand Windows plays silence in between (a crackle) where
+            // 40 ms carries on. Capture and loopback streams keep the minimum.
+            let buffer = if flow == Flow::Render && !loopback { RENDER_BUFFER_HNS } else { 0 };
             init = client.Initialize(
                 AUDCLNT_SHAREMODE_SHARED,
                 flags,
-                0,
+                buffer,
                 0,
                 ptr,
                 None,
@@ -324,6 +329,9 @@ fn wave_format(rate: u32, channels: u16, s: SampleFormat) -> WAVEFORMATEXTENSIBL
 }
 
 const AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED: u32 = 0x8889_0019;
+
+/// Shared-mode playback buffer, in 100 ns units (40 ms).
+const RENDER_BUFFER_HNS: i64 = 400_000;
 
 /// Exclusive, event-driven stream in the first native format the device accepts
 /// (stereo preferred; the device own rate first, then common rates; float

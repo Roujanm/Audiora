@@ -33,8 +33,23 @@ export function appColor(name: string): string {
   return `hsl(${h % 360} 62% 58%)`;
 }
 
+/** Executables whose file name says little about the program. */
+const KNOWN_APPS: Record<string, string> = {
+  hinekst: 'HiNekst',
+  'fortniteclient-win64-shipping': 'Fortnite',
+  cod: 'Call of Duty',
+  modernwarfare: 'Call of Duty',
+  'cod25-cod': 'Call of Duty',
+  'cod23-cod': 'Call of Duty',
+  'cod22-cod': 'Call of Duty',
+  'sp22-cod': 'Call of Duty',
+  xboxpcapp: 'Xbox',
+};
+
 /** "callofduty" -> "Callofduty", "Ready Or Not" stays; keeps executable names readable. */
 export function appLabel(name: string): string {
+  const known = KNOWN_APPS[name.toLowerCase()];
+  if (known) return known;
   const spaced = name.replace(/[_-]+/g, ' ').trim();
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }

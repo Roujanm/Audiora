@@ -968,7 +968,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut m = MicRoutes::default();
         m.map.insert("hinekst".into(), Some("mic".into()));
-        m.map.insert("discord".into(), None);
+        m.map.insert("spotify".into(), None);
         m.save(&dir).unwrap();
         let back = MicRoutes::load(&dir);
         assert_eq!(back.map, m.map);

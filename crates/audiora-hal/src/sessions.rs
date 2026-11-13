@@ -57,6 +57,7 @@ fn read_session(
     ctl: &windows::Win32::Media::Audio::IAudioSessionControl,
     dev_id: &str,
     dev_name: &str,
+    table: &[crate::process::ProcessEntry],
 ) -> Option<AppSession> {
     unsafe {
         let ctl2: IAudioSessionControl2 = ctl.cast().ok()?;
@@ -83,8 +84,11 @@ fn read_session(
             device_id: dev_id.to_string(),
             device_name: dev_name.to_string(),
             pid,
+            // a WebView2 helper's sound is its app's sound (HiNekst plays its calls this way)
             name: if system_sounds {
                 "System sounds".into()
+            } else if let Some(host) = crate::process::webview_host(table, pid) {
+                process_name(host.pid).unwrap_or_else(|| host.name.clone())
             } else {
                 process_name(pid).unwrap_or_else(|| format!("process {pid}"))
             },
@@ -110,6 +114,7 @@ pub fn list_capture_sessions() -> Result<Vec<AppSession>> {
 fn list_flow(flow: EDataFlow) -> Result<Vec<AppSession>> {
     let e = enumerator()?;
     let mut out = Vec::new();
+    let table = crate::process::process_table();
     let coll = unsafe { e.EnumAudioEndpoints(flow, DEVICE_STATE_ACTIVE)? };
     for i in 0..unsafe { coll.GetCount()? } {
         let dev = unsafe { coll.Item(i)? };
@@ -119,7 +124,7 @@ fn list_flow(flow: EDataFlow) -> Result<Vec<AppSession>> {
         };
         let Ok(sessions) = (unsafe { mgr.GetSessionEnumerator() }) else { continue };
         for k in 0..unsafe { sessions.GetCount().unwrap_or(0) } {
-            if let Some(s) = unsafe { sessions.GetSession(k) }.ok().and_then(|c| read_session(&c, &id, &name)) {
+            if let Some(s) = unsafe { sessions.GetSession(k) }.ok().and_then(|c| read_session(&c, &id, &name, &table)) {
                 out.push(s);
             }
         }

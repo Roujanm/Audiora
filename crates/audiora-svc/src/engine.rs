@@ -666,6 +666,12 @@ fn master_thread(
         if stats.master_down.load(Ordering::Relaxed) && stats.master_settle.fetch_sub(1, Ordering::Relaxed) <= 1 {
             stats.master_down.store(false, Ordering::Relaxed);
         }
+        // The whole device buffer free means Windows played out everything queued before this
+        // callback came: the thread started too late (a game holding every core) and there was
+        // silence on the speakers. Not visible in any ring, so counted here.
+        if frames as u32 >= fmt.buffer_frames {
+            stats.glitch(&stats.underruns, Glitch::Underrun, SRC_OUTPUT);
+        }
         tap.poll();
 
         for i in 0..n_in {
@@ -923,6 +929,9 @@ fn output_thread(
     let mut scratch = vec![0f32; (fmt.buffer_frames as usize).max(MAX_BLOCK_FRAMES) * 2];
     let ch = fmt.channels as usize;
     let mut render = |out: &mut [f32], frames: usize| {
+        if frames as u32 >= fmt.buffer_frames {
+            stats.glitch(&stats.underruns, Glitch::Underrun, source);
+        }
         let r = rs.fill(&mut cons, &mut scratch[..frames * 2]);
         if r.underrun {
             stats.glitch(&stats.underruns, Glitch::Underrun, source);

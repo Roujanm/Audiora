@@ -119,7 +119,7 @@
   {#if !engine.channels?.mic_out.device_id}
     <div class="route-warn" role="status">
       <Icon name="alert" size={16} />
-      <span><b>Other programs hear your raw microphone.</b> HiNekst, Discord, games and browsers read the microphone directly, so this page only changes what you hear yourself and Mic check. They get this cleaned-up voice once it has a way out: Setup → Routing → Processed microphone.</span>
+      <span><b>Other programs hear your raw microphone.</b> HiNekst, games and browsers read the microphone directly, so this page only changes what you hear yourself and Mic check. They get this cleaned-up voice once it has a way out: Setup → Routing → Processed microphone.</span>
     </div>
   {/if}
 
