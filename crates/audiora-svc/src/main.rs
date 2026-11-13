@@ -404,8 +404,12 @@ fn main() -> ExitCode {
                     }
                 }
                 let pick = resolved.master_out;
+                // A master that is merely gone for now (a wireless headset dropping out) is handled
+                // inside the engine: it plays on the fallback and returns by itself, without a
+                // restart. Only a change while the current output is still there restarts.
+                let present = current.as_ref().is_some_and(|c| devs.iter().any(|d| &d.id == c));
                 // two readings in a row: Windows settles the default a moment after a device arrives
-                seen = if pick.is_some() && pick != current { seen + 1 } else { 0 };
+                seen = if present && pick.is_some() && pick != current { seen + 1 } else { 0 };
                 if seen >= 2 {
                     println!("{} output changed to {}; restarting onto it", stamp(), pick.unwrap_or_default());
                     stop.store(true, Ordering::Relaxed);

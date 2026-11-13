@@ -19,7 +19,10 @@
   // feed back), and never the output that parks routed apps
   const VIRTUAL = /sonar|voicemeeter|vb-audio|cable|virtual|audiora|steelseries|hi-fi/i;
   const outputs = $derived(
-    engine.devices.filter((d) => d.flow === 'render' && !VIRTUAL.test(d.name) && d.id !== engine.channels?.parking?.device_id),
+    engine.devices.filter(
+      // nor a Bluetooth headset's telephone side ("Hands-Free", 16 kHz mono)
+      (d) => d.flow === 'render' && !VIRTUAL.test(d.name) && d.id !== engine.channels?.parking?.device_id && d.sample_rate >= 32000 && !/hands-free/i.test(d.name),
+    ),
   );
   const iconFor = (name: string) => (/head|ear|buds|airpods|quantum|arctis|hyperx/i.test(name) ? 'headphones' : 'speaker');
   let switching = $state('');

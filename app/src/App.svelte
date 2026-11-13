@@ -509,9 +509,13 @@
     }
   }
 
-  /* Audiora in the background: everything holds still; minimised: the background is not drawn */
-  .app.calm :global(*) {
-    animation-play-state: paused !important;
+  /* Audiora in the background: the ambient motion holds still (only that: a page's entrance
+     animation paused on its first frame would leave the page invisible); minimised: the
+     background is not drawn */
+  .app.calm .aurora i,
+  .app.calm .aurora b,
+  .app.calm :global(.ring) {
+    animation-play-state: paused;
   }
 
   .app.away .aurora {

@@ -53,7 +53,10 @@
   // would record what it plays and send it back into itself).
   const isVirtual = (name: string) => /sonar|voicemeeter|vb-audio|cable|virtual|audiora|steelseries|hi-fi/i.test(name);
   const virtuals = $derived(renders.filter((d) => isVirtual(d.name)));
-  const listenable = $derived(renders.filter((d) => !isVirtual(d.name) && d.id !== engine.channels?.parking?.device_id));
+  // never a Bluetooth headset's telephone side ("Hands-Free", 16 kHz mono) as the speakers
+  const listenable = $derived(
+    renders.filter((d) => !isVirtual(d.name) && d.id !== engine.channels?.parking?.device_id && d.sample_rate >= 32000 && !/hands-free/i.test(d.name)),
+  );
   const listening = $derived(draft?.master_out || engine.channels?.master_out.device_id || '');
   const picked = $derived(draft ? APP_CHANNEL_KEYS.map((k) => draft!.devices[k]).filter(Boolean) : []);
   // outputs that can park apps: real outputs that are neither the speakers nor a channel's device

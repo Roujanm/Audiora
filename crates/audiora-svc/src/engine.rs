@@ -13,7 +13,7 @@
 
 use std::f32::consts::TAU;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -92,7 +92,31 @@ pub struct Stats {
     pub device_errors: AtomicU64,
     /// When and where the recent glitches happened.
     pub glitches: GlitchLog,
+    /// The master output is away (lost, or switching): producers fill up and outputs run dry as a
+    /// consequence of that one event, already noted as DeviceLost, so they are not counted again.
+    pub master_down: AtomicBool,
+    /// Master callbacks still to run after it came back before glitches count again.
+    pub master_settle: AtomicU32,
 }
+
+impl Stats {
+    /// Counts and logs a glitch, unless it is a consequence of the master output being away.
+    pub fn glitch(&self, counter: &AtomicU64, kind: Glitch, source: u32) {
+        if self.master_down.load(Ordering::Relaxed) {
+            return;
+        }
+        counter.fetch_add(1, Ordering::Relaxed);
+        self.glitches.note(kind, source);
+    }
+
+    fn master_away(&self) {
+        self.master_settle.store(MASTER_SETTLE_CALLBACKS, Ordering::Relaxed);
+        self.master_down.store(true, Ordering::Relaxed);
+    }
+}
+
+/// About half a second at common periods: rings refill and resamplers settle after the master returns.
+const MASTER_SETTLE_CALLBACKS: u32 = 50;
 
 /// What went wrong in one glitch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -276,8 +300,7 @@ impl AppTapper {
             let _ = cap.run_until(&stop2, |data, frames| {
                 let block = &data[..frames * 2];
                 if prod.free() < block.len() {
-                    stats.capture_drops.fetch_add(1, Ordering::Relaxed);
-                    stats.glitches.note(Glitch::CaptureFull, SRC_TAP + strip as u32);
+                    stats.glitch(&stats.capture_drops, Glitch::CaptureFull, SRC_TAP + strip as u32);
                 } else {
                     prod.push_slice(block);
                 }
@@ -635,9 +658,14 @@ fn master_thread(
     let (reaper_tx, reaper_rx) = mpsc::sync_channel::<AppTap>(MAX_APP_TAPS);
     std::thread::spawn(move || for dead in reaper_rx { drop(dead) });
 
+    // the output a lost master returns to when it is plugged back in
+    let preferred = a.device.clone();
     let mut render = |out: &mut [f32], frames: usize| {
         let n = frames * 2;
         stats.callbacks.fetch_add(1, Ordering::Relaxed);
+        if stats.master_down.load(Ordering::Relaxed) && stats.master_settle.fetch_sub(1, Ordering::Relaxed) <= 1 {
+            stats.master_down.store(false, Ordering::Relaxed);
+        }
         tap.poll();
 
         for i in 0..n_in {
@@ -769,8 +797,7 @@ fn master_thread(
 
         for (k, (prod, bus)) in a.extra_prods.iter_mut().zip(&bus_bufs[1..]).enumerate() {
             if prod.push_slice(&bus[..n]) < n {
-                stats.capture_drops.fetch_add(1, Ordering::Relaxed);
-                stats.glitches.note(Glitch::CaptureFull, SRC_OUTPUT + 1 + k as u32);
+                stats.glitch(&stats.capture_drops, Glitch::CaptureFull, SRC_OUTPUT + 1 + k as u32);
             }
         }
 
@@ -793,11 +820,52 @@ fn master_thread(
     };
 
     let mut stream = stream;
+    let on_fallback = std::cell::Cell::new(false);
     loop {
-        let result = stream.run_until(&stop, None, &mut render);
+        // While playing on the fallback, look every two seconds whether the chosen output is back
+        // (a wireless headset reconnecting) and move onto it in place: no engine restart, no gap
+        // beyond the switch itself.
+        let (leave, back) = (AtomicBool::new(false), AtomicBool::new(false));
+        let watch_for = on_fallback.get().then(|| preferred.clone()).flatten();
+        let result = std::thread::scope(|sc| {
+            sc.spawn(|| {
+                let mut ticks = 0u32;
+                while !leave.load(Ordering::Relaxed) {
+                    if stop.load(Ordering::Relaxed) {
+                        leave.store(true, Ordering::Relaxed);
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    ticks += 1;
+                    if let (Some(id), 0) = (watch_for.as_deref(), ticks % 20) {
+                        let present = audiora_hal::list_devices().is_ok_and(|d| d.iter().any(|x| x.id == id && x.flow == audiora_hal::Flow::Render));
+                        if present {
+                            back.store(true, Ordering::Relaxed);
+                            leave.store(true, Ordering::Relaxed);
+                        }
+                    }
+                }
+            });
+            let r = stream.run_until(&leave, None, &mut render);
+            leave.store(true, Ordering::Relaxed);
+            r
+        });
         if stop.load(Ordering::Relaxed) {
             break;
         }
+        if back.load(Ordering::Relaxed) {
+            if let Ok(s) = RenderStream::open(preferred.as_deref(), a.mode) {
+                let f = s.format();
+                if f.sample_rate == fmt.sample_rate && f.channels == fmt.channels {
+                    stats.master_away();
+                    stream = s;
+                    on_fallback.set(false);
+                    eprintln!("master back on the chosen output");
+                }
+            }
+            continue;
+        }
+        stats.master_away();
         stats.device_errors.fetch_add(1, Ordering::Relaxed);
         stats.glitches.note(Glitch::DeviceLost, SRC_OUTPUT);
         eprintln!("master output lost ({}); retrying", result.err().map_or_else(|| "stream ended".into(), |e| e.to_string()));
@@ -811,6 +879,7 @@ fn master_thread(
                     Some(id) => {
                         let s = RenderStream::open(Some(&id), a.mode)?;
                         eprintln!("master moved to {id}");
+                        on_fallback.set(true);
                         Ok(s)
                     }
                     None => Err(e),
@@ -856,12 +925,10 @@ fn output_thread(
     let mut render = |out: &mut [f32], frames: usize| {
         let r = rs.fill(&mut cons, &mut scratch[..frames * 2]);
         if r.underrun {
-            stats.underruns.fetch_add(1, Ordering::Relaxed);
-            stats.glitches.note(Glitch::Underrun, source);
+            stats.glitch(&stats.underruns, Glitch::Underrun, source);
         }
         if r.dropped {
-            stats.drift_drops.fetch_add(1, Ordering::Relaxed);
-            stats.glitches.note(Glitch::Drop, source);
+            stats.glitch(&stats.drift_drops, Glitch::Drop, source);
         }
         for (i, frame) in out.chunks_exact_mut(ch).enumerate() {
             frame[0] = scratch[i * 2];
@@ -925,8 +992,7 @@ fn capture_thread(
     let push = |block: &[f32]| {
         let mut prod = prod.borrow_mut();
         if prod.free() < block.len() {
-            stats.capture_drops.fetch_add(1, Ordering::Relaxed);
-            stats.glitches.note(Glitch::CaptureFull, source);
+            stats.glitch(&stats.capture_drops, Glitch::CaptureFull, source);
         } else {
             prod.push_slice(block);
         }

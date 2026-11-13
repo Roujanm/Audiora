@@ -188,7 +188,10 @@ pub fn resolve(cfg: &Config, devs: &[DeviceInfo], running: &[String]) -> Resolve
     // Master: the system default unless it is virtual (then it would be a loop) or taken by a
     // channel, else the most plausible real output.
     if r.master_out.is_none() {
-        let free = |d: &&DeviceInfo| d.flow == Flow::Render && !is_virtual(&d.name) && !chosen.contains(&d.id);
+        // never a Bluetooth headset's telephone profile ("Hands-Free", 8-16 kHz mono)
+        let free = |d: &&DeviceInfo| {
+            d.flow == Flow::Render && !is_virtual(&d.name) && !chosen.contains(&d.id) && d.sample_rate >= 32_000 && !d.name.to_lowercase().contains("hands-free")
+        };
         r.master_out = devs
             .iter()
             .filter(free)
@@ -970,6 +973,20 @@ mod tests {
         let back = MicRoutes::load(&dir);
         assert_eq!(back.map, m.map);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_headsets_telephone_profile_is_never_the_master() {
+        // Windows made the hands-free side the default while a call app opened the headset's mic
+        let devs = [
+            dev("Headset (JBL Quantum 360 Hands-Free)", Flow::Render, "hf", true),
+            dev("Headphones (JBL Quantum 360)", Flow::Render, "jbl", false),
+            dev("5 - LG ULTRAGEAR (AMD High Definition Audio Device)", Flow::Render, "lg", false),
+        ];
+        let mut hf = devs[0].clone();
+        hf.sample_rate = 16_000;
+        let devs = [hf, devs[1].clone(), devs[2].clone()];
+        assert_eq!(resolve(&Config::default(), &devs, &[]).master_out.as_deref(), Some("jbl"));
     }
 
     #[test]

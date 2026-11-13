@@ -20,8 +20,10 @@
   const isMic = $derived(ch.kind === 'mic');
   const p = (leaf: string) => `strip/${ch.strip}/${leaf}`;
   const muted = $derived(engine.get(p('mute')) > 0.5);
-  const apps = $derived(engine.appGroups.filter((a) => a.route === ch.key));
-  const micApps = $derived(isMic ? engine.micApps.filter((a) => a.routed) : []);
+  // only programs that are running: a game you closed leaves the strip (its route is kept, so it
+  // comes back here by itself the next time it starts)
+  const apps = $derived(engine.appGroups.filter((a) => a.route === ch.key && a.sessions.length > 0));
+  const micApps = $derived(isMic ? engine.micApps.filter((a) => a.routed && a.device_name) : []);
   const over = $derived(dnd.over === ch.key && dnd.drag !== null);
   const levels = $derived([engine.peakDb(p('peak_l')), engine.peakDb(p('peak_r'))]);
   const holds = $derived([engine.holdDb(p('peak_l')), engine.holdDb(p('peak_r'))]);
@@ -167,6 +169,17 @@
     transition: background 0.15s;
   }
 
+  /* a hairline under the name, in the channel's colour fading out */
+  .head::after {
+    content: '';
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    bottom: -8px;
+    height: 1px;
+    background: linear-gradient(90deg, color-mix(in oklab, var(--c) 55%, transparent), transparent 85%);
+  }
+
   .head:hover {
     background: color-mix(in oklab, var(--c) 10%, transparent);
   }
@@ -286,10 +299,15 @@
   }
 
   /* a fader of a comfortable length, centred in whatever height the strip has */
+  /* fader, level and mute as one group in the middle of the strip, the apps at its foot */
   .col > :global(.vol) {
     flex: 1 1 auto;
     max-height: 340px;
-    margin-block: auto;
+    margin-top: auto;
+  }
+
+  .actions {
+    margin-bottom: auto;
   }
 
   .apps {
@@ -302,7 +320,9 @@
     gap: 5px;
     padding: 6px;
     border-radius: 12px;
-    border: 1px dashed var(--line-2);
+    border: 1px solid transparent;
+    background: rgba(0, 0, 0, 0.22);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
     transition: border-color 0.15s, background 0.15s;
   }
 
