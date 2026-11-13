@@ -61,7 +61,7 @@
   <span class="avatar" aria-hidden="true">{label.charAt(0)}</span>
   <span class="body">
     <span class="name">{#if app.bypass}<span class="warn" aria-label="Plays past Audiora"><Icon name="alert" size={11} /></span>{/if}{label}</span>
-    <span class="meter" aria-hidden="true"><i style:width="{level * 100}%"></i></span>
+    <span class="meter" aria-hidden="true"><i style:transform="scaleX({level.toFixed(2)})"></i></span>
   </span>
 
   {#if compact}
@@ -178,7 +178,8 @@
     height: 100%;
     border-radius: 2px;
     background: var(--c);
-    transition: width 0.12s linear;
+    transform-origin: left;
+    transition: transform 0.12s linear;
   }
 
   .icon {

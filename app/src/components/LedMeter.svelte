@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   interface Props {
     /** One level per channel, in dBFS. */
     levels: number[];
@@ -47,12 +48,25 @@
     return '#3ddc97';
   }
 
+  // resizing a canvas re-allocates it: only when its size really changes, not on every reading
+  let ctx: CanvasRenderingContext2D | null = null;
   $effect(() => {
     const dpr = window.devicePixelRatio || 1;
     canvas.width = w * dpr;
     canvas.height = h * dpr;
-    const ctx = canvas.getContext('2d')!;
+    ctx = canvas.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    untrack(redraw);
+  });
+
+  $effect(() => {
+    void levels;
+    void holds;
+    redraw();
+  });
+
+  function redraw() {
+    if (!ctx) return;
     ctx.clearRect(0, 0, w, h);
 
     const n = levels.length;
@@ -82,7 +96,7 @@
       }
       ctx.globalAlpha = 1;
     }
-  });
+  }
 
   const pos = (db: number) => Math.min(Math.max((db - floor) / -floor, 0), 1);
   const barsSize = $derived(levels.length * thickness + (levels.length - 1) * 3);

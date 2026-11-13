@@ -23,7 +23,7 @@ import type {
 
 // ?ws=PORT points a development build at a separate test engine instead of the user's own
 const WS_URL = `ws://127.0.0.1:${(typeof location !== 'undefined' && new URLSearchParams(location.search).get('ws')) || '7879'}`;
-const STATE_POLL_MS = 1000;
+const STATE_POLL_MS = 2000;
 const HW_POLL_MS = 100;
 const DIRTY_GRACE_MS = 600;
 
@@ -253,7 +253,7 @@ class EngineClient {
     try {
       this.info = (await this.call('info')) as unknown as EngineInfo;
       await this.refreshState();
-      const sub = await this.call('subscribe', { hz: 30 });
+      const sub = await this.call('subscribe', { hz: 20 });
       this.#meterPaths = sub.paths as string[];
       this.bandHz = (sub.band_hz as number[]) ?? [];
       this.#lastMeterAt = performance.now();
@@ -269,16 +269,16 @@ class EngineClient {
         await Promise.all([this.refreshChannels(), this.refreshRoutes(), this.refreshProfiles(), this.refreshApps().catch(() => {})]);
         for (const c of ['game', 'chat', 'media', 'aux', 'music', 'mic']) await this.refreshChannelPresets(c);
         void this.refreshMicApps().catch(() => {});
-        this.#timers.push(window.setInterval(() => void this.refreshApps().catch(() => {}), 1500));
-        this.#timers.push(window.setInterval(() => void this.refreshMicApps().catch(() => {}), 2000));
-        // headphones plugged in a moment ago show up in every device list within two seconds
-        this.#timers.push(window.setInterval(() => void this.refreshDevices().catch(() => {}), 2000));
+        // lists change rarely: polled at a calm pace, and not at all while nobody looks
+        this.#timers.push(window.setInterval(() => activity.visible && void this.refreshApps().catch(() => {}), 2500));
+        this.#timers.push(window.setInterval(() => activity.visible && void this.refreshMicApps().catch(() => {}), 4000));
+        this.#timers.push(window.setInterval(() => activity.visible && void this.refreshDevices().catch(() => {}), 4000));
       }
       this.connected = true;
       this.connecting = false;
       this.lastError = '';
 
-      this.#timers.push(window.setInterval(() => void this.refreshState().catch(() => {}), STATE_POLL_MS));
+      this.#timers.push(window.setInterval(() => activity.visible && void this.refreshState().catch(() => {}), STATE_POLL_MS));
       this.#timers.push(
         window.setInterval(() => {
           if (this.rec.recording) void this.refreshRec().catch(() => {});
@@ -325,25 +325,35 @@ class EngineClient {
     const now = performance.now();
     const elapsed = now - this.#lastMeterAt;
     this.#lastMeterAt = now;
-    const meters: Record<string, MeterState> = {};
-    const gauges: Record<string, number> = {};
+    // Only the readings that moved are written, one key at a time: a silent channel causes no
+    // work at all, and a moving one re-draws only what shows that one level.
     this.#meterPaths.forEach((path, i) => {
       const v = values[i] ?? 0;
       if (path.endsWith('/peak_l') || path.endsWith('/peak_r') || path.endsWith('/in_peak')) {
-        meters[path] = stepMeter(this.meters[path], v, now, elapsed);
-      } else {
-        gauges[path] = v;
+        const prev = this.meters[path];
+        const next = stepMeter(prev, v, now, elapsed);
+        const quiet = (s: MeterState) => s.db < -90 && s.hold < -90;
+        if (prev && ((quiet(prev) && quiet(next)) || (Math.abs(prev.db - next.db) < 0.3 && Math.abs(prev.hold - next.hold) < 0.3))) {
+          prev.holdAt = next.holdAt; // keep the hold timer honest without a redraw
+          return;
+        }
+        this.meters[path] = next;
+      } else if (Math.abs((this.gauges[path] ?? NaN) - v) > 0.05 || this.gauges[path] === undefined) {
+        this.gauges[path] = v;
       }
     });
-    this.meters = meters;
-    this.gauges = gauges;
   }
 
   #applyAnalysis(a: { m: number; s: number; i: number; spectrum: number[] | null }) {
     const now = performance.now();
     const elapsed = now - this.#lastAnalysisAt;
     this.#lastAnalysisAt = now;
-    this.loudness = { m: a.m, s: a.s, i: a.i };
+    // shown to whole dB: written only when what is shown changes
+    const l = this.loudness;
+    if (Math.round(l.m) !== Math.round(a.m) || Math.round(l.s) !== Math.round(a.s) || Math.round(l.i) !== Math.round(a.i)) {
+      this.loudness = { m: a.m, s: a.s, i: a.i };
+    }
+    if (!a.spectrum && !this.spectrum) return;
     this.spectrum = a.spectrum ? stepSpectrum(this.spectrum, a.spectrum, elapsed) : null;
   }
 
@@ -435,15 +445,20 @@ class EngineClient {
     const r = await this.call('state');
     const now = performance.now();
     const incoming = r.params as Record<string, number>;
-    const next: Record<string, number> = { ...this.params };
+    // only settings that changed are written, so nothing re-draws when nothing changed
     for (const [k, v] of Object.entries(incoming)) {
       const touched = this.#dirty.get(k);
       if (touched !== undefined && now - touched < DIRTY_GRACE_MS) continue;
-      next[k] = v;
+      if (this.params[k] !== v) this.params[k] = v;
     }
-    this.params = next;
-    this.stats = r.stats as Stats;
-    this.glitchLog = (r.glitches as { t: number; kind: string; place: string }[] | undefined) ?? [];
+    // the block counter only matters on the System page; glitch counts are shown everywhere
+    const st = r.stats as Stats;
+    const o = this.stats;
+    if (st.underruns !== o.underruns || st.drift_drops !== o.drift_drops || st.capture_drops !== o.capture_drops || st.device_errors !== o.device_errors || st.callbacks - o.callbacks > 2000) {
+      this.stats = st;
+    }
+    const log = (r.glitches as { t: number; kind: string; place: string }[] | undefined) ?? [];
+    if (log.length !== this.glitchLog.length || log[0]?.t !== this.glitchLog[0]?.t) this.glitchLog = log;
   }
 
   // ---- presets ----------------------------------------------------------

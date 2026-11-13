@@ -45,7 +45,7 @@
   // the ring: volume as the arc, the live level as a glow inside it
   const R = 70;
   const ARC = 2 * Math.PI * R * 0.75;
-  const glow = $derived(Math.max(0, Math.min(1, (peak + 60) / 60)));
+  const glow = $derived(Math.round(Math.max(0, Math.min(1, (peak + 60) / 60)) * 4) / 4);
 </script>
 
 <section class="master panel" class:muted aria-label="Master output">

@@ -46,7 +46,7 @@
   <span class="avatar" aria-hidden="true">{label.charAt(0)}<i><Icon name="mic" size={9} /></i></span>
   <span class="body">
     <span class="name">{label}</span>
-    <span class="meter" aria-hidden="true"><i style:width="{level * 100}%"></i></span>
+    <span class="meter" aria-hidden="true"><i style:transform="scaleX({level.toFixed(2)})"></i></span>
   </span>
   {#if compact}
     <button class="icon" aria-label="Give {label} its own microphone back" title="Use its own microphone again" onclick={() => route(false)}>
@@ -142,7 +142,8 @@
     display: block;
     height: 100%;
     background: #2ccbe0;
-    transition: width 0.12s linear;
+    transform-origin: left;
+    transition: transform 0.12s linear;
   }
 
   .icon {

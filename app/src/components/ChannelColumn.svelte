@@ -28,7 +28,18 @@
   const levels = $derived([engine.peakDb(p('peak_l')), engine.peakDb(p('peak_r'))]);
   const holds = $derived([engine.holdDb(p('peak_l')), engine.holdDb(p('peak_r'))]);
   // 0 (silence) .. 1 (loud): drives the strip's glow, so a channel that is playing stands out
-  const live = $derived(Math.max(0, Math.min(1, (Math.max(levels[0], levels[1]) + 54) / 48)));
+  // on at once, off after 1.5 s of quiet: the frame does not flicker between words
+  let playing = $state(false);
+  $effect(() => {
+    if (live > 0.15 && !muted) {
+      playing = true;
+      return;
+    }
+    const t = setTimeout(() => (playing = false), 1500);
+    return () => clearTimeout(t);
+  });
+  // in quarter steps: the glow changes a few times a second at most, not with every reading
+  const live = $derived(Math.round(Math.max(0, Math.min(1, (Math.max(levels[0], levels[1]) + 54) / 48)) * 4) / 4);
   const monitoring = $derived((engine.get(p('bus_mask')) & 1) === 1);
   const status = $derived(
     !ch.online
@@ -45,8 +56,8 @@
   );
 </script>
 
-<section class="col panel" class:over class:offline={!ch.online} class:playing={live > 0.15 && !muted} style:--c={meta.color} style:--live={live.toFixed(2)} style:--track-w="44px" data-drop={ch.key} aria-label="{meta.name} channel">
-  <i class="aura" aria-hidden="true"></i>
+<section class="col panel" class:over class:offline={!ch.online} class:playing style:--c={meta.color} style:--track-w="44px" data-drop={ch.key} aria-label="{meta.name} channel">
+  <i class="aura" aria-hidden="true" style:opacity={0.15 + live * 0.85}></i>
   <button class="head" onclick={onopen} title="Open {meta.name} settings">
     <span class="badge"><Icon name={meta.icon} size={17} /><i class="ring" aria-hidden="true"></i></span>
     <span class="txt">
@@ -140,13 +151,11 @@
     background:
       radial-gradient(120% 55% at 50% 0%, color-mix(in oklab, var(--c) 26%, transparent), transparent 70%),
       linear-gradient(0deg, color-mix(in oklab, var(--c) 10%, transparent), transparent 35%);
-    opacity: calc(0.15 + var(--live, 0) * 0.85);
-    transition: opacity 0.12s linear;
-    will-change: opacity;
+    /* steps, not animations: a level-driven transition restarts with every reading */
   }
 
   .col.playing {
-    border-color: color-mix(in oklab, var(--c) calc(18% + var(--live, 0) * 32%), var(--glass-line));
+    border-color: color-mix(in oklab, var(--c) 34%, var(--glass-line));
   }
 
   .col.over {
@@ -196,7 +205,7 @@
     background: color-mix(in oklab, var(--c) 15%, transparent);
   }
 
-  /* breathes while the channel plays */
+  /* lit while the channel plays */
   .ring {
     position: absolute;
     inset: -4px;
@@ -208,16 +217,8 @@
   }
 
   .playing .ring {
-    opacity: calc(0.25 + var(--live, 0) * 0.6);
+    opacity: 0.55;
     transform: scale(1);
-    animation: breathe 1.6s ease-in-out infinite;
-  }
-
-  @keyframes breathe {
-    50% {
-      transform: scale(1.08);
-      opacity: 0.2;
-    }
   }
 
   @media (prefers-reduced-motion: reduce) {

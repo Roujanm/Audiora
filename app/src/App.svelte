@@ -209,10 +209,6 @@
   });
 
   const current = $derived(NAV.find((n) => n.id === tab)!);
-  // the aurora breathes with the master output (0 = silence, 1 = loud)
-  const auroraLevel = $derived(
-    Math.max(0, Math.min(1, (Math.max(engine.peakDb('bus/0/peak_l'), engine.peakDb('bus/0/peak_r')) + 50) / 44)).toFixed(1),
-  );
   const master = $derived(buses[0]);
   const s = $derived(engine.stats);
   const glitches = $derived(s.underruns + s.drift_drops + s.capture_drops + s.device_errors);
@@ -253,7 +249,7 @@
 {#if splash}<Splash ondone={() => (splash = false)} />{/if}
 
 <div class="app" class:calm={!activity.lively} class:away={!activity.visible}>
-  <div class="aurora" aria-hidden="true" style:--lvl={auroraLevel}><i></i><i></i><i></i><i></i><b class="pulse"></b></div>
+  <div class="aurora" aria-hidden="true"></div>
 
   <div class="shell">
     <header class="top">
@@ -422,114 +418,21 @@
     isolation: isolate;
   }
 
-  /* ----- aurora: four soft light fields behind everything, brighter while sound plays. Only
-     transform and opacity animate (no blur filter, no repaint, nothing larger than the screen
-     needs to stay in memory), and it all stops while Audiora is in the background. */
+  /* ----- aurora: soft light fields behind everything, painted once as one still layer: nothing
+     moves, nothing is re-drawn, so it costs nothing while Audiora is open. */
   .aurora {
     position: fixed;
     inset: 0;
     z-index: -1;
-    overflow: hidden;
     pointer-events: none;
-    contain: strict;
+    background:
+      radial-gradient(70vmax 70vmax at 17vmax 9vmax, color-mix(in oklab, var(--accent) 11%, rgba(47, 91, 255, 0.08)), transparent 62%),
+      radial-gradient(70vmax 70vmax at calc(100% - 11vmax) 25vmax, rgba(46, 211, 230, 0.1), transparent 60%),
+      radial-gradient(70vmax 70vmax at calc(18vw + 35vmax) calc(100% + 5vmax), rgba(165, 139, 255, 0.1), transparent 60%),
+      radial-gradient(46vmax 46vmax at calc(40vw + 23vmax) calc(10vh + 23vmax), color-mix(in oklab, var(--accent) 7%, transparent), transparent 62%);
   }
 
-  .aurora i,
-  .aurora b {
-    position: absolute;
-    will-change: transform;
-  }
-
-  .aurora i {
-    width: 70vmax;
-    height: 70vmax;
-    border-radius: 50%;
-    opacity: 0.5;
-  }
-
-  .aurora i:nth-child(1) {
-    left: -18vmax;
-    top: -26vmax;
-    background: radial-gradient(circle, color-mix(in oklab, var(--accent) 22%, #2f5bff 16%) 0%, transparent 62%);
-    animation: drift-a 34s ease-in-out infinite alternate;
-  }
-
-  .aurora i:nth-child(2) {
-    right: -24vmax;
-    top: -10vmax;
-    background: radial-gradient(circle, rgba(46, 211, 230, 0.2) 0%, transparent 60%);
-    animation: drift-b 41s ease-in-out infinite alternate;
-  }
-
-  .aurora i:nth-child(3) {
-    left: 18vw;
-    bottom: -40vmax;
-    background: radial-gradient(circle, rgba(165, 139, 255, 0.2) 0%, transparent 60%);
-    animation: drift-c 47s ease-in-out infinite alternate;
-  }
-
-  .aurora i:nth-child(4) {
-    left: 40vw;
-    top: 10vh;
-    width: 46vmax;
-    height: 46vmax;
-    background: radial-gradient(circle, color-mix(in oklab, var(--accent) 14%, transparent) 0%, transparent 62%);
-    animation: drift-d 29s ease-in-out infinite alternate;
-  }
-
-  /* breathes with the music: only its opacity follows the level */
-  .aurora .pulse {
-    left: 50%;
-    bottom: -30vmax;
-    width: 90vmax;
-    height: 60vmax;
-    margin-left: -45vmax;
-    border-radius: 50%;
-    background: radial-gradient(ellipse, color-mix(in oklab, var(--accent) 22%, transparent) 0%, transparent 65%);
-    opacity: calc(var(--lvl, 0) * 0.9);
-    transition: opacity 0.3s linear;
-    will-change: opacity;
-  }
-
-  @keyframes drift-a {
-    to {
-      transform: translate(16vw, 10vh) scale(1.12);
-    }
-  }
-
-  @keyframes drift-b {
-    to {
-      transform: translate(-18vw, 14vh) scale(0.9);
-    }
-  }
-
-  @keyframes drift-c {
-    to {
-      transform: translate(12vw, -16vh) scale(1.18);
-    }
-  }
-
-  @keyframes drift-d {
-    to {
-      transform: translate(-20vw, 18vh) scale(1.25);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .aurora i,
-    .aurora b {
-      animation: none;
-    }
-  }
-
-  /* Audiora in the background: the ambient motion holds still (only that: a page's entrance
-     animation paused on its first frame would leave the page invisible); minimised: the
-     background is not drawn */
-  .app.calm .aurora i,
-  .app.calm .aurora b,
-  .app.calm :global(.ring) {
-    animation-play-state: paused;
-  }
+  /* minimised: the background is not drawn */
 
   .app.away .aurora {
     display: none;
