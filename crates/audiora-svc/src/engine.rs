@@ -97,16 +97,40 @@ pub struct Stats {
     pub master_down: AtomicBool,
     /// Master callbacks still to run after it came back before glitches count again.
     pub master_settle: AtomicU32,
+    /// The master plays on a stand-in output (its own clock) until the chosen one is back: the
+    /// rate matching that follows is expected, not a glitch.
+    pub master_fallback: AtomicBool,
 }
 
 impl Stats {
     /// Counts and logs a glitch, unless it is a consequence of the master output being away.
     pub fn glitch(&self, counter: &AtomicU64, kind: Glitch, source: u32) {
-        if self.master_down.load(Ordering::Relaxed) {
+        if self.master_down.load(Ordering::Relaxed) || self.master_fallback.load(Ordering::Relaxed) {
             return;
         }
         counter.fetch_add(1, Ordering::Relaxed);
         self.glitches.note(kind, source);
+    }
+
+    /// The master just died: what ran dry in the moments before was the device failing (a
+    /// wireless headset stalls before Windows reports it gone), part of this one event.
+    fn forgive_recent(&self, seconds: u64) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        for slot in &self.glitches.slots {
+            let v = slot.load(Ordering::Relaxed);
+            let (t, kind) = (v >> 24, (v >> 16) & 0xFF);
+            if v == 0 || t + seconds < now || kind == Glitch::DeviceLost as u64 {
+                continue;
+            }
+            if slot.compare_exchange(v, 0, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+                let counter = match kind {
+                    1 => &self.underruns,
+                    2 => &self.drift_drops,
+                    _ => &self.capture_drops,
+                };
+                let _ = counter.try_update(Ordering::Relaxed, Ordering::Relaxed, |c| c.checked_sub(1));
+            }
+        }
     }
 
     fn master_away(&self) {
@@ -681,12 +705,10 @@ fn master_thread(
             };
             let r = rs.fill(cons, &mut in_bufs[i][..n]);
             if r.underrun && !a.in_loopback[i] {
-                stats.underruns.fetch_add(1, Ordering::Relaxed);
-                stats.glitches.note(Glitch::Underrun, i as u32);
+                stats.glitch(&stats.underruns, Glitch::Underrun, i as u32);
             }
             if r.dropped {
-                stats.drift_drops.fetch_add(1, Ordering::Relaxed);
-                stats.glitches.note(Glitch::Drop, i as u32);
+                stats.glitch(&stats.drift_drops, Glitch::Drop, i as u32);
             }
         }
         while taps.len() < MAX_APP_TAPS {
@@ -706,13 +728,11 @@ fn master_thread(
                 // running dry while quiet is the application pausing; while playing it is a glitch
                 let r = t.rs.fill(&mut t.cons, &mut tap_buf[..n]);
                 if r.underrun && t.playing {
-                    stats.underruns.fetch_add(1, Ordering::Relaxed);
-                    stats.glitches.note(Glitch::Underrun, SRC_TAP + t.strip as u32);
+                    stats.glitch(&stats.underruns, Glitch::Underrun, SRC_TAP + t.strip as u32);
                 }
                 t.playing = !r.underrun && tap_buf[..n].iter().any(|v| v.abs() > 1e-4);
                 if r.dropped {
-                    stats.drift_drops.fetch_add(1, Ordering::Relaxed);
-                    stats.glitches.note(Glitch::Drop, SRC_TAP + t.strip as u32);
+                    stats.glitch(&stats.drift_drops, Glitch::Drop, SRC_TAP + t.strip as u32);
                 }
                 for (o, v) in in_bufs[t.strip][..n].iter_mut().zip(&tap_buf[..n]) {
                     *o += *v;
@@ -866,12 +886,14 @@ fn master_thread(
                     stats.master_away();
                     stream = s;
                     on_fallback.set(false);
+                    stats.master_fallback.store(false, Ordering::Relaxed);
                     eprintln!("master back on the chosen output");
                 }
             }
             continue;
         }
         stats.master_away();
+        stats.forgive_recent(2);
         stats.device_errors.fetch_add(1, Ordering::Relaxed);
         stats.glitches.note(Glitch::DeviceLost, SRC_OUTPUT);
         eprintln!("master output lost ({}); retrying", result.err().map_or_else(|| "stream ended".into(), |e| e.to_string()));
@@ -886,6 +908,7 @@ fn master_thread(
                         let s = RenderStream::open(Some(&id), a.mode)?;
                         eprintln!("master moved to {id}");
                         on_fallback.set(true);
+                        stats.master_fallback.store(true, Ordering::Relaxed);
                         Ok(s)
                     }
                     None => Err(e),
@@ -1056,6 +1079,23 @@ mod tests {
         assert_eq!((r[0].1, r[0].2), (Glitch::Drop, 39));
         assert_eq!((r[31].1, r[31].2), (Glitch::Underrun, 8));
         assert!(r[0].0 > 1_700_000_000, "unix time");
+    }
+
+    #[test]
+    fn what_ran_dry_just_before_a_lost_master_is_not_counted_again() {
+        let s = Stats::default();
+        s.glitch(&s.underruns, Glitch::Underrun, SRC_OUTPUT + 1);
+        s.glitch(&s.drift_drops, Glitch::Drop, 5);
+        s.glitches.note(Glitch::DeviceLost, SRC_OUTPUT);
+        s.forgive_recent(2);
+        assert_eq!((s.underruns.load(Ordering::Relaxed), s.drift_drops.load(Ordering::Relaxed)), (0, 0));
+        let left = s.glitches.recent();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].1, Glitch::DeviceLost);
+        // on the stand-in output, rate matching is not a glitch
+        s.master_fallback.store(true, Ordering::Relaxed);
+        s.glitch(&s.drift_drops, Glitch::Drop, 5);
+        assert_eq!(s.drift_drops.load(Ordering::Relaxed), 0);
     }
 
     #[test]
